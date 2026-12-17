@@ -13,7 +13,9 @@ sed -i "s/mydestination =.*/mydestination = ${NAGIOS_FQDN}, \$myhostname, localh
 sed -i "/^myorigin =.*/d" /etc/postfix/main.cf
 echo "${NAGIOS_FQDN}" > /etc/mailname
 
-#postfix runs in a chroot and needs resolv.conf to resolve hostnames
-cp /etc/resolv.conf /var/spool/postfix/etc/resolv.conf
+# Only needed when Postfix services run chrooted (not the default on Ubuntu 26.04)
+if [ -d /var/spool/postfix/etc ]; then
+    cp /etc/resolv.conf /var/spool/postfix/etc/resolv.conf
+fi
 
 exec /usr/lib/postfix/sbin/master -d -c /etc/postfix
