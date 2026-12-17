@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 MAINTAINER Jason Rivers <jason@jasonrivers.co.uk>
 
 ENV NAGIOS_HOME            /opt/nagios
@@ -17,12 +17,13 @@ ENV NG_NAGIOS_CONFIG_FILE  ${NAGIOS_HOME}/etc/nagios.cfg
 ENV NG_CGI_DIR             ${NAGIOS_HOME}/sbin
 ENV NG_WWW_DIR             ${NAGIOS_HOME}/share/nagiosgraph
 ENV NG_CGI_URL             /cgi-bin
-ENV NAGIOS_BRANCH          nagios-4.5.12
+ENV NAGIOS_BRANCH          nagios-4.5.15
 ENV NAGIOS_PLUGINS_BRANCH  release-2.5
-ENV NRPE_BRANCH            nrpe-4.1.3
-ENV NCPA_BRANCH            v3.3.1
+ENV NRPE_BRANCH            nrpe-4.2.0
+ENV NCPA_BRANCH            v3.5.1
 ENV NSCA_BRANCH            nsca-2.10.3
-ENV NAGIOSTV_VERSION       0.9.8
+ENV NAGIOSTV_VERSION       0.10.0
+ENV QSTAT_BRANCH           v2.18
 
 
 RUN echo postfix postfix/main_mailer_type string "'Internet Site'" | debconf-set-selections  && \
@@ -55,7 +56,7 @@ RUN echo postfix postfix/main_mailer_type string "'Internet Site'" | debconf-set
         libdbi-perl                         \
         libdigest-hmac-perl                 \
         libfreeradius-dev                   \
-        libgdchart-gd2-xpm-dev              \
+        libgd-dev                           \
         libgd-gd2-perl                      \
         libjson-perl                        \
         libldap2-dev                        \
@@ -101,7 +102,7 @@ RUN ( id -u $NAGIOS_USER    || useradd --system -d $NAGIOS_HOME -g $NAGIOS_GROUP
     ( id -u $NAGIOS_CMDUSER || useradd --system -d $NAGIOS_HOME -g $NAGIOS_CMDGROUP $NAGIOS_CMDUSER )
 
 RUN cd /tmp                                           && \
-    git clone https://github.com/multiplay/qstat.git  && \
+    git clone https://github.com/multiplay/qstat.git -b $QSTAT_BRANCH  && \
     cd qstat                                          && \
     ./autogen.sh                                      && \
     ./configure                                       && \
@@ -165,9 +166,8 @@ RUN cd /tmp                                                                  && 
     cd /tmp && rm -Rf nrpe
 
 RUN cd /tmp                                                 && \
-    git clone https://github.com/NagiosEnterprises/nsca.git && \
+    git clone https://github.com/NagiosEnterprises/nsca.git -b $NSCA_BRANCH && \
     cd nsca                                                 && \
-    git checkout $NSCA_TAG                                  && \
     ./configure                                                \
         --prefix=${NAGIOS_HOME}                                \
         --with-nsca-user=${NAGIOS_USER}                        \
@@ -239,8 +239,9 @@ RUN mkdir -p -m 0755 /usr/share/snmp/mibs                     && \
 RUN sed -i 's,/bin/mail,/usr/bin/mail,' ${NAGIOS_HOME}/etc/objects/commands.cfg  && \
     sed -i 's,/usr/usr,/usr,'           ${NAGIOS_HOME}/etc/objects/commands.cfg
 
-RUN cp /etc/services /var/spool/postfix/etc/  && \
-    echo "smtp_address_preference = ipv4" >> /etc/postfix/main.cf
+# Postfix on Ubuntu 26.04 no longer runs its services chrooted, so /etc/services
+# does not need copying into /var/spool/postfix/etc any more.
+RUN postconf -e smtp_address_preference=ipv4
 
 RUN rm -rf /etc/rsyslog.d /etc/rsyslog.conf
 

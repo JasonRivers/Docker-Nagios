@@ -4,16 +4,17 @@ Docker image for Nagios
 
 Build Status: [![Build Status](https://travis-ci.org/JasonRivers/Docker-Nagios.svg?branch=master)](https://travis-ci.org/JasonRivers/Docker-Nagios)
 
-Nagios Core running on Ubuntu 24.04 LTS with NagiosGraph & NRPE
+Nagios Core running on Ubuntu 26.04 LTS with NagiosGraph & NRPE
 
 | Product | Version |
 | ------- | ------- |
-| Nagios Core | 4.5.12 |
+| Nagios Core | 4.5.15 |
 | Nagios Plugins | 2.5 |
-| NRPE | 4.1.3 |
-| NCPA | 3.3.1 |
+| NRPE | 4.2.0 |
+| NCPA | 3.5.1 |
 | NSCA | 2.10.3 |
-| NagiosTV | 0.9.8 |
+| NagiosTV | 0.10.0 |
+| qstat | 2.18 |
 
 ### Configurations
 Nagios Configuration lives in /opt/nagios/etc
