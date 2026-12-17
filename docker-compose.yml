@@ -5,11 +5,25 @@
 # not considered part of the container image. The best way to deal with the
 # configurations is to store them in a volume allowing the user to upgrade the
 # image without the need to extract the site configuration from the container.
+#
+# Empty volumes are filled with the example configuration on the first start.
 
-version: '3'
 services:
   nagios:
     image: jasonrivers/nagios:latest
+    restart: unless-stopped
+    ports:
+    - "8080:80"
+    # - "5667:5667"    # NSCA, for passive checks
+    environment:
+      NAGIOS_TIMEZONE: UTC
+      NAGIOS_FQDN: nagios.example.com
+      # NAGIOSADMIN_USER: nagiosadmin
+      # NAGIOSADMIN_PASS: change-me
+      # MAIL_RELAY_HOST: "[smtp.example.com]:587"
+      # MAIL_RELAY_USERNAME: nagios@example.com
+      # MAIL_RELAY_PASSWORD: secret
+      # MAIL_FROM: nagios@example.com
     volumes:
     - nagiosetc:/opt/nagios/etc
     - nagiosvar:/opt/nagios/var
