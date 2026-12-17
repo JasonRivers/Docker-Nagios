@@ -1,19 +1,64 @@
 #!/bin/bash
 
+# The Postfix configuration is built from the environment on every start
 
-if ! [ "${MAIL_RELAY_HOST}" = "" ]; then
-    sed -i "s/relayhost =.*/relayhost = ${MAIL_RELAY_HOST}/" /etc/postfix/main.cf
-fi
-if ! [ "${MAIL_INET_PROTOCOLS}" = "" ]; then 
-    sed -i "s/inet_protocols =.*/inet_protocols = ${MAIL_INET_PROTOCOLS}/" /etc/postfix/main.cf
-fi
-sed -i "s/myhostname =.*/myhostname = $(hostname)/" /etc/postfix/main.cf
-sed -i "s/mydestination =.*/mydestination = ${NAGIOS_FQDN}, \$myhostname, localhost.localdomain, localhost/" /etc/postfix/main.cf
-
-sed -i "/^myorigin =.*/d" /etc/postfix/main.cf
+postconf -e "myhostname = $(hostname)"
+postconf -e "mydestination = ${NAGIOS_FQDN}, \$myhostname, localhost.localdomain, localhost"
+# Mail from Nagios comes from nagios@${NAGIOS_FQDN} instead of nagios@<container id>
 echo "${NAGIOS_FQDN}" > /etc/mailname
+postconf -e "myorigin = /etc/mailname"
 
-#postfix runs in a chroot and needs resolv.conf to resolve hostnames
-cp /etc/resolv.conf /var/spool/postfix/etc/resolv.conf
+if [ -n "${MAIL_INET_PROTOCOLS}" ]; then
+    postconf -e "inet_protocols = ${MAIL_INET_PROTOCOLS}"
+fi
+
+# Optional: replace the sender of all outgoing mail, e.g. MAIL_FROM=nagios@example.com
+if [ -n "${MAIL_FROM}" ]; then
+    postconf -e "sender_canonical_maps = static:${MAIL_FROM}"
+else
+    postconf -X sender_canonical_maps 2>/dev/null
+fi
+
+if [ -n "${MAIL_RELAY_HOST}" ]; then
+    postconf -e "relayhost = ${MAIL_RELAY_HOST}"
+    postconf -e "smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt"
+    # may (default): STARTTLS when offered; encrypt: STARTTLS required;
+    # wrapper: implicit TLS (port 465); none: never use TLS
+    case "${MAIL_RELAY_TLS:-may}" in
+        wrapper)
+            postconf -e "smtp_tls_wrappermode = yes" "smtp_tls_security_level = encrypt" ;;
+        none|may|encrypt)
+            postconf -e "smtp_tls_wrappermode = no" "smtp_tls_security_level = ${MAIL_RELAY_TLS:-may}" ;;
+        *)
+            echo "Unknown MAIL_RELAY_TLS=${MAIL_RELAY_TLS}, using may"
+            postconf -e "smtp_tls_wrappermode = no" "smtp_tls_security_level = may" ;;
+    esac
+
+    if [ -n "${MAIL_RELAY_USERNAME}" ] && [ -n "${MAIL_RELAY_PASSWORD}" ]; then
+        DB_TYPE=$(postconf -h default_database_type)
+        umask 077
+        printf '%s %s:%s\n' "${MAIL_RELAY_HOST}" "${MAIL_RELAY_USERNAME}" "${MAIL_RELAY_PASSWORD}" > /etc/postfix/sasl_passwd
+        postmap "${DB_TYPE}:/etc/postfix/sasl_passwd"
+        rm -f /etc/postfix/sasl_passwd
+        umask 022
+        postconf -e "smtp_sasl_auth_enable = yes" \
+                    "smtp_sasl_password_maps = ${DB_TYPE}:/etc/postfix/sasl_passwd" \
+                    "smtp_sasl_security_options = noanonymous" \
+                    "smtp_sasl_tls_security_options = noanonymous"
+    else
+        postconf -e "smtp_sasl_auth_enable = no"
+    fi
+else
+    postconf -e "relayhost ="
+fi
+
+# Create the queue directories and fix their permissions; without this the master
+# process cannot start on a fresh container and no mail is delivered
+postfix check
+
+# Only needed when Postfix services run chrooted (not the default on Ubuntu 26.04)
+if [ -d /var/spool/postfix/etc ]; then
+    cp /etc/resolv.conf /var/spool/postfix/etc/resolv.conf
+fi
 
 exec /usr/lib/postfix/sbin/master -d -c /etc/postfix

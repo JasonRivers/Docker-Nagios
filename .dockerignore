@@ -1,2 +1,7 @@
+.git
+.github
+.gitignore
 .travis.yml
 build.sh
+tests
+*.md

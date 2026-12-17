@@ -24,9 +24,63 @@ if [ -z "$(ls -A /opt/nagiosgraph/var)" ]; then
     cp -Rp /orig/graph-var/* /opt/nagiosgraph/var/
 fi
 
+# Run Nagios as a given UID/GID, e.g. to match the owner of bind-mounted directories
+if [ -n "${NAGIOS_GID}" ] && [ "$(getent group "${NAGIOS_GROUP}" | cut -d: -f3)" != "${NAGIOS_GID}" ]; then
+    OLD_GID=$(getent group "${NAGIOS_GROUP}" | cut -d: -f3)
+    echo "Changing the GID of ${NAGIOS_GROUP} from ${OLD_GID} to ${NAGIOS_GID}"
+    groupmod -o -g "${NAGIOS_GID}" "${NAGIOS_GROUP}"
+    find /opt/nagios /opt/nagiosgraph /var/run/apache2 /var/lock/apache2 /var/cache/apache2 /var/lib/apache2 \
+        -group "${OLD_GID}" -exec chgrp -h "${NAGIOS_GID}" '{}' + 2>/dev/null
+fi
+if [ -n "${NAGIOS_UID}" ] && [ "$(id -u "${NAGIOS_USER}")" != "${NAGIOS_UID}" ]; then
+    OLD_UID=$(id -u "${NAGIOS_USER}")
+    echo "Changing the UID of ${NAGIOS_USER} from ${OLD_UID} to ${NAGIOS_UID}"
+    usermod -o -u "${NAGIOS_UID}" "${NAGIOS_USER}" 2>/dev/null
+    find /opt/nagios /opt/nagiosgraph /var/run/apache2 /var/lock/apache2 /var/cache/apache2 /var/lib/apache2 \
+        -user "${OLD_UID}" -exec chown -h "${NAGIOS_UID}" '{}' + 2>/dev/null
+fi
+
+# Nagios needs to own its state directories, including on freshly mounted volumes
+mkdir -p "${NAGIOS_HOME}/var/rw" "${NAGIOS_HOME}/var/archives" "${NAGIOS_HOME}/var/spool/checkresults"
+find "${NAGIOS_HOME}/var" \! -user "${NAGIOS_USER}" -exec chown "${NAGIOS_USER}:${NAGIOS_GROUP}" '{}' +
+chmod 2775 "${NAGIOS_HOME}/var/rw"
+
 if [ ! -f "${NAGIOS_HOME}/etc/htpasswd.users" ] ; then
-  htpasswd -c -b -s "${NAGIOS_HOME}/etc/htpasswd.users" "${NAGIOSADMIN_USER}" "${NAGIOSADMIN_PASS}"
-  chown -R ${NAGIOS_USER}.${NAGIOS_GROUP} "${NAGIOS_HOME}/etc/htpasswd.users"
+  htpasswd -c -b -B "${NAGIOS_HOME}/etc/htpasswd.users" "${NAGIOSADMIN_USER}" "${NAGIOSADMIN_PASS}"
+  chown -R "${NAGIOS_USER}:${NAGIOS_GROUP}" "${NAGIOS_HOME}/etc/htpasswd.users"
+fi
+
+# Give a renamed admin user the permissions the default nagiosadmin user has in cgi.cfg
+if [ "${NAGIOSADMIN_USER}" != "nagiosadmin" ] && [ -f "${NAGIOS_HOME}/etc/cgi.cfg" ]; then
+    sed -i -E "/^authorized_for_/ s/(=|,)nagiosadmin(,|$)/\1${NAGIOSADMIN_USER}\2/" "${NAGIOS_HOME}/etc/cgi.cfg"
+fi
+
+# Apply NAGIOS_TIMEZONE at run time (it used to be fixed when the image was built)
+if [ -n "${NAGIOS_TIMEZONE}" ]; then
+    if [ -f "/usr/share/zoneinfo/${NAGIOS_TIMEZONE}" ]; then
+        ln -sf "/usr/share/zoneinfo/${NAGIOS_TIMEZONE}" /etc/localtime
+        echo "${NAGIOS_TIMEZONE}" > /etc/timezone
+        export TZ="${NAGIOS_TIMEZONE}"
+        if grep -q '^use_timezone=' "${NAGIOS_HOME}/etc/nagios.cfg" 2>/dev/null; then
+            sed -i "s|^use_timezone=.*|use_timezone=${NAGIOS_TIMEZONE}|" "${NAGIOS_HOME}/etc/nagios.cfg"
+        fi
+        for d in /etc/php/*/apache2/conf.d /etc/php/*/cli/conf.d; do
+            [ -d "$d" ] && echo "date.timezone = ${NAGIOS_TIMEZONE}" > "$d/99-nagios-timezone.ini"
+        done
+    else
+        echo "WARNING: unknown time zone NAGIOS_TIMEZONE=${NAGIOS_TIMEZONE}, keeping $(cat /etc/timezone 2>/dev/null || echo UTC)"
+    fi
+fi
+
+# PID and lock files survive a container restart and stop the services from starting again
+rm -f /var/run/apache2/apache2.pid /var/run/nsca.pid /run/rsyslogd.pid \
+      /var/spool/postfix/pid/master.pid "${NAGIOS_HOME}/var/nagios.lock"
+
+# Nagios allocates memory for every possible file descriptor; with the very high default
+# limit of some Docker hosts it fails with "Failed to create IO broker set" or burns CPU
+NOFILE_MAX=${NAGIOS_NOFILE_LIMIT:-65536}
+if [ "$(ulimit -n)" = "unlimited" ] || [ "$(ulimit -n)" -gt "${NOFILE_MAX}" ]; then
+    ulimit -n "${NOFILE_MAX}"
 fi
 
 shutdown() {
@@ -53,4 +107,3 @@ trap shutdown SIGTERM SIGHUP SIGINT
 wait "${RUNSVDIR}"
 
 shutdown
-

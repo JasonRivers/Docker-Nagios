@@ -1,18 +1,22 @@
 #!/bin/bash
 
 echo "checking permissions for nagios & nagiosgraph"
-find /opt/nagiosgraph \! -user ${NAGIOS_USER} -exec chown ${NAGIOS_USER}:${NAGIOS_GROUP} '{}' +
+# A mounted /opt/nagiosgraph/etc that is not empty but lacks ngshared.pm breaks every
+# nagiosgraph page; restore it from the copy kept in the image
 if ! [ -f /opt/nagiosgraph/etc/ngshared.pm ]; then
-echo "Configuring Nagiosgraph"
+    echo "Restoring /opt/nagiosgraph/etc/ngshared.pm"
+    cp -p /orig/graph-etc/ngshared.pm /opt/nagiosgraph/etc/
+fi
+find /opt/nagiosgraph \! -user ${NAGIOS_USER} -exec chown ${NAGIOS_USER}:${NAGIOS_GROUP} '{}' +
 
-cd /tmp/nagiosgraph                                           && \
-./install.pl --install                                      \
-    --prefix /opt/nagiosgraph                               \
-    --nagios-user ${NAGIOS_USER}                            \
-    --www-user ${NAGIOS_USER}                               \
-    --nagios-perfdata-file ${NAGIOS_HOME}/var/perfdata.log  \
-    --nagios-cgi-url /cgi-bin >/dev/null
-echo "done"
+# Check the configuration first so that errors show up clearly in the container log
+# instead of Nagios restarting in a tight loop
+if ! CHECK=$("${NAGIOS_HOME}/bin/nagios" -v "${NAGIOS_HOME}/etc/nagios.cfg" 2>&1); then
+    echo "Nagios configuration check failed:"
+    echo "${CHECK}" | grep -E -A3 -i "error|warning" | grep -v "^--$"
+    echo "Fix the configuration in ${NAGIOS_HOME}/etc; retrying in 30 seconds"
+    sleep 30
+    exit 1
 fi
 
 exec "${NAGIOS_HOME}/bin/nagios" "${NAGIOS_HOME}/etc/nagios.cfg"
