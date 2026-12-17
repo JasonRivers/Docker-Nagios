@@ -5,4 +5,24 @@
 
 export TZ="${NAGIOS_TIMEZONE}"
 
+echo "ServerName ${NAGIOS_FQDN}" > /etc/apache2/conf-available/servername.conf
+
+# Optional HTTPS on port 443: ENABLE_SSL=true, with APACHE_SSL_CERT / APACHE_SSL_KEY
+# pointing to a mounted certificate and key (a self-signed one is made otherwise)
+export APACHE_SSL_CERT="${APACHE_SSL_CERT:-/etc/ssl/certs/ssl-cert-snakeoil.pem}"
+export APACHE_SSL_KEY="${APACHE_SSL_KEY:-/etc/ssl/private/ssl-cert-snakeoil.key}"
+case "${ENABLE_SSL,,}" in
+    true|yes|1)
+        if [ "${APACHE_SSL_CERT}" = "/etc/ssl/certs/ssl-cert-snakeoil.pem" ] && [ ! -f "${APACHE_SSL_CERT}" ]; then
+            echo "No certificate given, creating a self-signed one for $(hostname)"
+            make-ssl-cert generate-default-snakeoil
+        fi
+        a2enmod -q ssl >/dev/null
+        a2ensite -q nagios-ssl >/dev/null
+        ;;
+    *)
+        a2dissite -q nagios-ssl >/dev/null 2>&1
+        ;;
+esac
+
 exec /usr/sbin/apache2 -D NO_DETACH

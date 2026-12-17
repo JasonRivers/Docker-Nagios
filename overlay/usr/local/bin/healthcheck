@@ -1,0 +1,8 @@
+#!/bin/bash
+# Docker HEALTHCHECK: healthy when the Nagios daemon runs and Apache answers
+pgrep -x nagios >/dev/null || { echo "nagios is not running"; exit 1; }
+CODE=$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1/)
+case "${CODE}" in
+    200|401) exit 0 ;;
+    *) echo "apache answered ${CODE}"; exit 1 ;;
+esac

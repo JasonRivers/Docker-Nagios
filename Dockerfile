@@ -1,5 +1,5 @@
 FROM ubuntu:26.04
-MAINTAINER Jason Rivers <jason@jasonrivers.co.uk>
+LABEL maintainer="Jason Rivers <jason@jasonrivers.co.uk>"
 
 ENV NAGIOS_HOME            /opt/nagios
 ENV NAGIOS_USER            nagios
@@ -24,6 +24,7 @@ ENV NCPA_BRANCH            v3.5.1
 ENV NSCA_BRANCH            nsca-2.10.3
 ENV NAGIOSTV_VERSION       0.10.0
 ENV QSTAT_BRANCH           v2.18
+ENV NWC_HEALTH_BRANCH      12.17.2
 
 
 RUN echo postfix postfix/main_mailer_type string "'Internet Site'" | debconf-set-selections  && \
@@ -37,8 +38,12 @@ RUN echo postfix postfix/main_mailer_type string "'Internet Site'" | debconf-set
         bc                                  \
         bsd-mailx                           \
         build-essential                     \
+        ca-certificates                     \
+        curl                                \
         dnsutils                            \
+        file                                \
         fping                               \
+        freetds-dev                         \
         gettext                             \
         git                                 \
         gperf                               \
@@ -56,14 +61,16 @@ RUN echo postfix postfix/main_mailer_type string "'Internet Site'" | debconf-set
         libdbi-perl                         \
         libdigest-hmac-perl                 \
         libfreeradius-dev                   \
+        libfile-slurp-perl                  \
         libgd-dev                           \
         libgd-gd2-perl                      \
         libjson-perl                        \
+        libjson-xs-perl                     \
         libldap2-dev                        \
         libmonitoring-plugin-perl           \
         libmariadb-dev                      \
+        libmariadb-dev-compat               \
         libnagios-object-perl               \
-        libnet-snmp-perl                    \
         libnet-snmp-perl                    \
         libnet-tftp-perl                    \
         libnet-xmpp-perl                    \
@@ -71,33 +78,45 @@ RUN echo postfix postfix/main_mailer_type string "'Internet Site'" | debconf-set
         libradsec-dev                       \
         libredis-perl                       \
         librrds-perl                        \
+        libsasl2-modules                    \
         libssl-dev                          \
         libswitch-perl                      \
         libtext-glob-perl                   \
         libwww-perl                         \
+        locales                             \
         m4                                  \
         netcat-traditional                  \
         parallel                            \
         php-cli                             \
         php-gd                              \
         postfix                             \
+        python-is-python3                   \
         python3                             \
         python3-venv                        \
         python3-pip                         \
         python3-nagiosplugin                \
         rsync                               \
         rsyslog                             \
+        ruby                                \
         runit                               \
         smbclient                           \
         snmp                                \
         snmpd                               \
         snmp-mibs-downloader                \
+        ssl-cert                            \
+        tzdata                              \
         unzip                               \
+        wget                                \
                                                 && \
     apt-get clean && rm -Rf /var/lib/apt/lists/*
 
-RUN ( egrep -i "^${NAGIOS_GROUP}"    /etc/group || groupadd $NAGIOS_GROUP    )                         && \
-    ( egrep -i "^${NAGIOS_CMDGROUP}" /etc/group || groupadd $NAGIOS_CMDGROUP )
+# The CGIs fall back to the en_US.utf8 locale; without it non-ASCII characters (umlauts
+# etc.) in host and service names come out empty in the JSON CGIs and break the map
+RUN sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen && \
+    locale-gen
+
+RUN ( grep -E -i "^${NAGIOS_GROUP}"    /etc/group || groupadd $NAGIOS_GROUP    )                       && \
+    ( grep -E -i "^${NAGIOS_CMDGROUP}" /etc/group || groupadd $NAGIOS_CMDGROUP )
 RUN ( id -u $NAGIOS_USER    || useradd --system -d $NAGIOS_HOME -g $NAGIOS_GROUP    $NAGIOS_USER    )  && \
     ( id -u $NAGIOS_CMDUSER || useradd --system -d $NAGIOS_HOME -g $NAGIOS_CMDGROUP $NAGIOS_CMDUSER )
 
@@ -148,17 +167,18 @@ RUN cd /tmp                                                                     
     ln -sf ${NAGIOS_HOME}/libexec/utils.pm /usr/lib/nagios/plugins                            && \
     chown root:root ${NAGIOS_HOME}/libexec/check_icmp                                         && \
     chmod u+s ${NAGIOS_HOME}/libexec/check_icmp                                               && \
-    cd /tmp && rm -Rf nagios-plugins                                                          
+    cd /tmp && rm -Rf nagios-plugins
 
 RUN wget -O ${NAGIOS_HOME}/libexec/check_ncpa.py https://raw.githubusercontent.com/NagiosEnterprises/ncpa/${NCPA_BRANCH}/client/check_ncpa.py  && \
     chmod +x ${NAGIOS_HOME}/libexec/check_ncpa.py
 
+# The OpenSSL library path depends on the architecture (x86_64-linux-gnu, aarch64-linux-gnu, ...)
 RUN cd /tmp                                                                  && \
     git clone https://github.com/NagiosEnterprises/nrpe.git -b $NRPE_BRANCH  && \
     cd nrpe                                                                  && \
-    ./configure                                   \
-        --with-ssl=/usr/bin/openssl               \
-        --with-ssl-lib=/usr/lib/x86_64-linux-gnu  \
+    ./configure                                                         \
+        --with-ssl=/usr/bin/openssl                                     \
+        --with-ssl-lib=/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)  \
                                                                              && \
     make check_nrpe                                                          && \
     cp src/check_nrpe ${NAGIOS_HOME}/libexec/                                && \
@@ -215,6 +235,23 @@ RUN cd /opt                                                                     
     cp /opt/DF-Nagios-Plugins/check_jenkins/check_jenkins ${NAGIOS_HOME}/libexec/   && \
     cp /opt/DF-Nagios-Plugins/check_vpn/check_vpn ${NAGIOS_HOME}/libexec/
 
+# The WL plugins look for their helper modules (Naglio.pm, check_snmp_attributes.pl)
+# and utils.pm in /usr/lib/nagios/plugins or /usr/local/nagios/libexec
+RUN ln -sf /opt/WL-Nagios-Plugins/Naglio.pm                 /usr/lib/nagios/plugins/  && \
+    ln -sf /opt/WL-Nagios-Plugins/check_snmp_attributes.pl  /usr/lib/nagios/plugins/  && \
+    mkdir -p /usr/local/nagios/libexec                                                && \
+    ln -sf ${NAGIOS_HOME}/libexec/utils.pm                  /usr/local/nagios/libexec/
+
+RUN cd /tmp                                                                        && \
+    git clone https://github.com/lausser/check_nwc_health.git -b $NWC_HEALTH_BRANCH && \
+    cd check_nwc_health                                                            && \
+    git submodule update --init                                                    && \
+    autoreconf                                                                     && \
+    ./configure                                                                    && \
+    make                                                                           && \
+    cp plugins-scripts/check_nwc_health ${NAGIOS_HOME}/libexec/                    && \
+    cd /tmp && rm -Rf check_nwc_health
+
 RUN cd /tmp && \
     wget https://github.com/chriscareycode/nagiostv-react/releases/download/v${NAGIOSTV_VERSION}/nagiostv-${NAGIOSTV_VERSION}.tar.gz && \
     tar xf nagiostv-${NAGIOSTV_VERSION}.tar.gz -C /opt/nagios/share/ && \
@@ -226,7 +263,9 @@ RUN export DOC_ROOT="DocumentRoot $(echo $NAGIOS_HOME/share)"                   
     sed -i "s,</VirtualHost>,<IfDefine ENABLE_USR_LIB_CGI_BIN>\nScriptAlias /cgi-bin/ ${NAGIOS_HOME}/sbin/\n</IfDefine>\n</VirtualHost>," /etc/apache2/sites-enabled/000-default.conf  && \
     ln -s /etc/apache2/mods-available/cgi.load /etc/apache2/mods-enabled/cgi.load
 
+# Custom MIBs can be mounted in /opt/Custom-MIBs without hiding the bundled ones
 RUN mkdir -p -m 0755 /usr/share/snmp/mibs                     && \
+    mkdir -p -m 0755 /opt/Custom-MIBs                         && \
     mkdir -p         ${NAGIOS_HOME}/etc/conf.d                && \
     mkdir -p         ${NAGIOS_HOME}/etc/monitor               && \
     mkdir -p -m 700  ${NAGIOS_HOME}/.ssh                      && \
@@ -234,22 +273,34 @@ RUN mkdir -p -m 0755 /usr/share/snmp/mibs                     && \
     touch /usr/share/snmp/mibs/.foo                           && \
     ln -s /usr/share/snmp/mibs ${NAGIOS_HOME}/libexec/mibs    && \
     ln -s ${NAGIOS_HOME}/bin/nagios /usr/local/bin/nagios     && \
-    download-mibs && echo "mibs +ALL" > /etc/snmp/snmp.conf
+    download-mibs                                             && \
+    printf 'mibs +ALL\nmibdirs +/opt/Custom-MIBs\n' > /etc/snmp/snmp.conf
 
 RUN sed -i 's,/bin/mail,/usr/bin/mail,' ${NAGIOS_HOME}/etc/objects/commands.cfg  && \
     sed -i 's,/usr/usr,/usr,'           ${NAGIOS_HOME}/etc/objects/commands.cfg
 
 # Postfix on Ubuntu 26.04 no longer runs its services chrooted, so /etc/services
-# does not need copying into /var/spool/postfix/etc any more.
-RUN postconf -e smtp_address_preference=ipv4
+# does not need copying into /var/spool/postfix/etc any more. "postfix check"
+# creates the queue directories, so mail can be queued as soon as the container starts.
+RUN postconf -e smtp_address_preference=ipv4  && \
+    postfix check
 
 RUN rm -rf /etc/rsyslog.d /etc/rsyslog.conf
 
-RUN rm -rf /etc/sv/getty-5
+# getty-5 and svlogd come with the runit package and must not run in the container
+RUN rm -rf /etc/sv/getty-5 /etc/sv/svlogd
+
+# The snakeoil certificate made at build time would be the same in every container;
+# the apache service generates a fresh one when HTTPS is enabled without a certificate
+RUN rm -f /etc/ssl/certs/ssl-cert-snakeoil.pem /etc/ssl/private/ssl-cert-snakeoil.key
 
 ADD overlay /
 
 RUN echo "use_timezone=${NAGIOS_TIMEZONE}" >> ${NAGIOS_HOME}/etc/nagios.cfg
+
+# Add a Graphs section with the nagiosgraph pages to the Nagios sidebar
+RUN perl -0pi -e 's{(<div class="navsection">\s*<div class="navsectiontitle">System</div>)}{<div class="navsection">\n\t<div class="navsectiontitle">Graphs</div>\n\t<div class="navsectionlinks">\n\t\t<ul class="navsectionlinks">\n\t\t\t<li><a href="<?php echo \$cfg["cgi_base_url"];?>/show.cgi" target="<?php echo \$link_target;?>">Graphs</a></li>\n\t\t\t<li><a href="<?php echo \$cfg["cgi_base_url"];?>/showhost.cgi" target="<?php echo \$link_target;?>">Graphs by Host</a></li>\n\t\t\t<li><a href="<?php echo \$cfg["cgi_base_url"];?>/showservice.cgi" target="<?php echo \$link_target;?>">Graphs by Service</a></li>\n\t\t\t<li><a href="<?php echo \$cfg["cgi_base_url"];?>/showgroup.cgi" target="<?php echo \$link_target;?>">Graphs by Group</a></li>\n\t\t</ul>\n\t</div>\n</div>\n\n$1}' ${NAGIOS_HOME}/share/side.php && \
+    grep -q 'showhost.cgi' ${NAGIOS_HOME}/share/side.php
 
 
 # Copy example config in-case the user has started with empty var or etc
@@ -271,13 +322,15 @@ RUN a2enmod session         && \
     a2enmod session_cookie  && \
     a2enmod session_crypto  && \
     a2enmod auth_form       && \
-    a2enmod request
+    a2enmod request         && \
+    a2enmod authnz_ldap     && \
+    a2enmod headers         && \
+    a2enconf security-headers  && \
+    sed -i -e 's/^ServerTokens .*/ServerTokens Prod/' -e 's/^ServerSignature .*/ServerSignature Off/' /etc/apache2/conf-available/security.conf
 
-RUN chmod +x /usr/local/bin/start_nagios        && \
-    chmod +x /etc/sv/apache/run                 && \
-    chmod +x /etc/sv/nagios/run                 && \
-    chmod +x /etc/sv/postfix/run                 && \
-    chmod +x /etc/sv/rsyslog/run                 && \
+RUN chmod +x /usr/local/bin/start_nagios                   && \
+    chmod +x /usr/local/bin/healthcheck                    && \
+    chmod +x /etc/sv/*/run                                 && \
     chmod +x /opt/nagiosgraph/etc/fix-nagiosgraph-multiple-selection.sh
 
 RUN cd /opt/nagiosgraph/etc && \
@@ -300,7 +353,9 @@ RUN echo "ServerName ${NAGIOS_FQDN}" > /etc/apache2/conf-available/servername.co
     ln -s /etc/apache2/conf-available/servername.conf /etc/apache2/conf-enabled/servername.conf    && \
     ln -s /etc/apache2/conf-available/timezone.conf /etc/apache2/conf-enabled/timezone.conf
 
-EXPOSE 80 5667 
+EXPOSE 80 443 5667
+
+HEALTHCHECK --interval=60s --timeout=10s --start-period=120s --retries=3 CMD [ "/usr/local/bin/healthcheck" ]
 
 VOLUME "${NAGIOS_HOME}/var" "${NAGIOS_HOME}/etc" "/var/log/apache2" "/opt/Custom-Nagios-Plugins" "/opt/nagiosgraph/var" "/opt/nagiosgraph/etc"
 

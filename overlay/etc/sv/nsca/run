@@ -1,7 +1,10 @@
 #!/bin/bash
 
-if [ -f "/opt/nagios/etc/nsca.cfg" ]; then 
+if [ -f "/opt/nagios/etc/nsca.cfg" ]; then
     exec /opt/nagios/bin/nsca -f -c /opt/nagios/etc/nsca.cfg --single
 else
-    echo "nsca configuration not found; skipping."
+    # Say it once and stay idle instead of being restarted (and logging) every second;
+    # after adding nsca.cfg run "sv restart nsca"
+    echo "nsca configuration not found; NSCA is not started."
+    exec sleep infinity
 fi
