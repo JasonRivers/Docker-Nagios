@@ -10,7 +10,7 @@
 ### Added
 - `arm64` builds; GitHub Actions builds and smoke-tests `amd64` and `arm64` on every pull request
   and can publish a multi-arch image (replaces Travis CI)
-- `check_nwc_health` 12.17.2 (12.18 does not build: its GLPlugin submodule is out of date)
+- `check_nwc_health` 12.17.2. 12.18 does not build: its GLPlugin submodule points to a commit from before the module that 12.18 needs (ACS 8000) was added
 - Authenticated mail relay: `MAIL_RELAY_USERNAME`, `MAIL_RELAY_PASSWORD`, `MAIL_RELAY_TLS`, `MAIL_FROM`
 - Optional HTTPS in the container: `ENABLE_SSL`, `APACHE_SSL_CERT`, `APACHE_SSL_KEY`
 - `NAGIOS_UID` / `NAGIOS_GID` to run Nagios with a given user and group ID
@@ -36,6 +36,9 @@
 - Non-ASCII characters (e.g. umlauts) in host and service names were empty in the JSON CGIs, so the map showed nothing
 - Mail is sent from `nagios@NAGIOS_FQDN` instead of `nagios@<container id>`
 - Admin passwords are hashed with bcrypt instead of SHA-1
+
+### Known limitations
+- `check_radius` is not included: Nagios Plugins builds it only against `freeradius-client` / `radiusclient-ng`, which Ubuntu 26.04 no longer ships and which current RADIUS servers reject (no `Message-Authenticator`, BlastRADIUS). The README shows a `radclient`-based check instead
 
 ### Removed
 - Editor swap files and an unused nagios-plugins 2.4.0 patch (already in 2.5)

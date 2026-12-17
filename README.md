@@ -137,6 +137,28 @@ The bundled MIBs live in `/usr/share/snmp/mibs`. Mount your own MIBs in `/opt/Cu
   -v /path-to-mibs:/opt/Custom-MIBs:ro
 ```
 
+### RADIUS checks
+
+`check_radius` from Nagios Plugins is not included. Nagios Plugins builds it only against the old `freeradius-client` / `radiusclient-ng` libraries, which Ubuntu 26.04 no longer ships. Those libraries do not send the `Message-Authenticator` attribute (BlastRADIUS, CVE-2024-3596), so current RADIUS servers such as FreeRADIUS 3.2 drop their requests anyway.
+
+Use `radclient` from FreeRADIUS instead. It is in the image and works with current servers:
+
+```
+define command {
+    command_name    check_radius_auth
+    command_line    printf 'User-Name = "%s"\nUser-Password = "%s"\n' '$ARG1$' '$ARG2$' | /usr/bin/radclient -q -r 1 -t 5 $HOSTADDRESS$:1812 auth '$ARG3$' && echo "RADIUS OK - Access-Accept for $ARG1$" || ( echo "RADIUS CRITICAL - no Access-Accept for $ARG1$" && exit 2 )
+}
+
+define service {
+    use                     generic-service
+    host_name               radius-server
+    service_description     RADIUS
+    check_command           check_radius_auth!monitor-user!password!shared-secret
+}
+```
+
+Do not put a `;` in `command_line`: Nagios treats everything after it as a comment.
+
 ### Health check
 
 The image has a Docker `HEALTHCHECK`: the container is reported `unhealthy` when the Nagios daemon is not running (for example because of a configuration error) or Apache does not answer. If the configuration is invalid, the errors are written to the container log and Nagios retries every 30 seconds.
@@ -153,7 +175,6 @@ docker exec nagios4 nagios -v /opt/nagios/etc/nagios.cfg
 * **Permission denied on `/opt/nagios/var/rw/nagios.qh`** or similar with bind mounts: the container fixes the ownership of `/opt/nagios/var` on start. If your host needs a specific owner, set `NAGIOS_UID` / `NAGIOS_GID`.
 * **Notification scripts do not see `$NAGIOS_*` environment variables**: `enable_environment_macros` is `0` in `nagios.cfg` for performance. Pass the macros as command arguments, or set it to `1`.
 * **`check_nrpe` and NRPE**: the image contains the `check_nrpe` plugin, not the NRPE daemon. Install NRPE on the hosts you want to monitor.
-* **`check_radius`** is not included: Nagios Plugins 2.5 builds it only against `freeradius-client` or `radiusclient-ng`, which Ubuntu 26.04 no longer ships. `radclient` / `radtest` from `freeradius-utils` are available for custom checks.
 * **NSCA**: the NSCA daemon listens on port 5667 when `/opt/nagios/etc/nsca.cfg` exists. Publish the port with `-p 5667:5667`.
 
 ### Extra Plugins
