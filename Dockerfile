@@ -35,6 +35,7 @@ RUN echo postfix postfix/main_mailer_type string "'Internet Site'" | debconf-set
         apache2-utils                       \
         autoconf                            \
         automake                            \
+        autotools-dev                       \
         bc                                  \
         bsd-mailx                           \
         build-essential                     \
@@ -185,11 +186,13 @@ RUN cd /tmp                                                                  && 
     make clean                                                               && \
     cd /tmp && rm -Rf nrpe
 
+# NSCA ships config.guess/config.sub from 2006, which do not know aarch64 and other
+# newer architectures; replace them with the current ones from autotools-dev
 RUN cd /tmp                                                 && \
     git clone https://github.com/NagiosEnterprises/nsca.git -b $NSCA_BRANCH && \
     cd nsca                                                 && \
+    cp /usr/share/misc/config.guess /usr/share/misc/config.sub . && \
     ./configure                                                \
-        --build=$(dpkg-architecture -qDEB_BUILD_GNU_TYPE)      \
         --prefix=${NAGIOS_HOME}                                \
         --with-nsca-user=${NAGIOS_USER}                        \
         --with-nsca-grp=${NAGIOS_GROUP}                     && \
@@ -238,8 +241,10 @@ RUN cd /opt                                                                     
 
 # The WL plugins look for their helper modules (Naglio.pm, check_snmp_attributes.pl)
 # and utils.pm in /usr/lib/nagios/plugins or /usr/local/nagios/libexec
-RUN ln -sf /opt/WL-Nagios-Plugins/Naglio.pm                 /usr/lib/nagios/plugins/  && \
-    ln -sf /opt/WL-Nagios-Plugins/check_snmp_attributes.pl  /usr/lib/nagios/plugins/  && \
+RUN for f in Naglio.pm check_snmp_attributes.pl; do                                     \
+        test -f /opt/WL-Nagios-Plugins/$f || { echo "WL-Nagios-Plugins/$f is missing"; exit 1; }; \
+        ln -sf /opt/WL-Nagios-Plugins/$f /usr/lib/nagios/plugins/;                      \
+    done                                                                              && \
     mkdir -p /usr/local/nagios/libexec                                                && \
     ln -sf ${NAGIOS_HOME}/libexec/utils.pm                  /usr/local/nagios/libexec/
 
@@ -247,8 +252,8 @@ RUN cd /tmp                                                                     
     git clone https://github.com/lausser/check_nwc_health.git -b $NWC_HEALTH_BRANCH && \
     cd check_nwc_health                                                            && \
     git submodule update --init                                                    && \
-    autoreconf                                                                     && \
-    ./configure --build=$(dpkg-architecture -qDEB_BUILD_GNU_TYPE)                  && \
+    autoreconf --force --install                                                   && \
+    ./configure                                                                    && \
     make                                                                           && \
     cp plugins-scripts/check_nwc_health ${NAGIOS_HOME}/libexec/                    && \
     cd /tmp && rm -Rf check_nwc_health
