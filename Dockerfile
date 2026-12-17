@@ -189,6 +189,7 @@ RUN cd /tmp                                                 && \
     git clone https://github.com/NagiosEnterprises/nsca.git -b $NSCA_BRANCH && \
     cd nsca                                                 && \
     ./configure                                                \
+        --build=$(dpkg-architecture -qDEB_BUILD_GNU_TYPE)      \
         --prefix=${NAGIOS_HOME}                                \
         --with-nsca-user=${NAGIOS_USER}                        \
         --with-nsca-grp=${NAGIOS_GROUP}                     && \
@@ -247,7 +248,7 @@ RUN cd /tmp                                                                     
     cd check_nwc_health                                                            && \
     git submodule update --init                                                    && \
     autoreconf                                                                     && \
-    ./configure                                                                    && \
+    ./configure --build=$(dpkg-architecture -qDEB_BUILD_GNU_TYPE)                  && \
     make                                                                           && \
     cp plugins-scripts/check_nwc_health ${NAGIOS_HOME}/libexec/                    && \
     cd /tmp && rm -Rf check_nwc_health
